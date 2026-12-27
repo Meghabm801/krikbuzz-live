@@ -76,7 +76,9 @@
   </div>
 
   <script>
-    const API = 'http://localhost:4000';
+   const API = window.location.origin.includes('localhost') || window.location.origin.includes('127.0.0.1')
+  ? 'http://localhost:4000'
+  : '';
     let token = '';
     let lastSeq = 0;
     let runs = 0, wickets = 0, legalBalls = 0;
