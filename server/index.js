@@ -70,11 +70,66 @@ app.get('/api/matches/:id/balls', (req, res) => {
   const missed = balls.filter((b) => b.seq > since);
   res.json({ balls: missed });
 });
+const predictions = [];
+const leaderboard = new Map();
+
+function getAuthUser(req) {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  return tokens.get(token) || null;
+}
+
+// Over Prediction
+app.post('/api/matches/:id/predictions', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Please log in first' });
+
+  const { over, runs } = req.body || {};
+  predictions.push({ email: user.email, name: user.name, over, runs });
+  const prev = leaderboard.get(user.email) || { name: user.name, points: 0 };
+  prev.points += 10;
+  leaderboard.set(user.email, prev);
+
+  res.json({ ok: true, prediction: { over, runs } });
+});
+
+// Leaderboard
+app.get('/api/matches/:id/leaderboard', (req, res) => {
+  const rows = Array.from(leaderboard.values()).sort((a, b) => b.points - a.points);
+  res.json({ leaderboard: rows });
+});
+
+// Ask the Match
+app.post('/api/matches/:id/ask', (req, res) => {
+  const question = (req.body && req.body.question || '').trim();
+  const lastBall = typeof balls !== 'undefined' && Array.isArray(balls) ? balls[balls.length - 1] : null;
+  const answer = lastBall
+    ? `Latest ball #${lastBall.seq} (${lastBall.over}): ${lastBall.commentary}`
+    : `Match is live — latest ball #${typeof seq !== 'undefined' ? seq : 0}.`;
+
+  res.json({ question, answer });
+});
 
 const path = require('path');
 app.use(express.static(path.join(__dirname, '../web')));
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
+// Fan Chat (REST fallback + WebSocket broadcast)
+app.post('/api/matches/:id/chat', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Please log in first' });
+
+  const text = (req.body && req.body.text || '').trim();
+  if (!text) return res.status(400).json({ error: 'Message required' });
+
+  const message = { userName: user.name, text, at: Date.now() };
+  const payload = JSON.stringify({ type: 'chat', message });
+  wss.clients.forEach((client) => {
+    if (client.readyState === 1) client.send(payload);
+  });
+
+  res.json({ ok: true, message });
+});
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
