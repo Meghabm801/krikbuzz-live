@@ -8,6 +8,44 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Simple in-memory users & tokens store
+const users = new Map();
+const tokens = new Map();
+
+// Pre-seed default admin user matching web/index.html
+users.set('admin@krikbuzz.local', {
+  email: 'admin@krikbuzz.local',
+  password: 'password', // matches the prefilled input; update if yours differs
+  name: 'Admin',
+  role: 'admin'
+});
+
+app.post('/api/auth/signup', (req, res) => {
+  const { email, password, name } = req.body || {};
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password required' });
+  }
+  if (users.has(email)) {
+    return res.status(409).json({ error: 'User already exists' });
+  }
+  const user = { email, password, name: name || 'Fan', role: 'fan' };
+  users.set(email, user);
+  const token = `tok_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  tokens.set(token, { email: user.email, name: user.name, role: user.role });
+  res.json({ token, user: { email: user.email, name: user.name, role: user.role } });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { email, password } = req.body || {};
+  const user = users.get(email);
+  if (!user) {
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
+  const token = `tok_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  tokens.set(token, { email: user.email, name: user.name, role: user.role });
+  res.json({ token, user: { email: user.email, name: user.name, role: user.role } });
+});
+
 // Required health check endpoint
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' });
