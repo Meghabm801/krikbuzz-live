@@ -33,6 +33,8 @@ app.get('/api/matches/:id/balls', (req, res) => {
   res.json({ balls: missed });
 });
 
+const path = require('path');
+app.use(express.static(path.join(__dirname, '../web')));
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
