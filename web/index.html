@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Krikbuzz Live</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #0f172a; color: #f8fafc; }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+    .card { background: #1e293b; border-radius: 12px; padding: 14px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    input, select, button { padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; }
+    button { background: #2563eb; border: none; cursor: pointer; font-weight: 600; }
+    .feed { max-height: 240px; overflow-y: auto; display: grid; gap: 6px; font-size: 14px; }
+    .ball { padding: 8px; border-radius: 8px; background: #0f172a; }
+    .muted { color: #94a3b8; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Krikbuzz Live</h1>
+      <div id="score" class="muted">Connecting...</div>
+      <div id="status" class="muted">WS: disconnected | lastSeq: 0</div>
+    </div>
+
+    <div class="card">
+      <h3>Auth (Fan / Admin)</h3>
+      <div class="row">
+        <input id="email" placeholder="email" value="admin@krikbuzz.local" />
+        <input id="password" type="password" placeholder="password" value="Admin@123" />
+        <input id="name" placeholder="name (signup)" value="Fan One" />
+        <button id="loginBtn">Login</button>
+        <button id="signupBtn">Signup</button>
+      </div>
+      <div id="authState" class="muted">Not logged in</div>
+    </div>
+
+    <div class="card">
+      <h3>Ball-by-Ball Feed</h3>
+      <div id="feed" class="feed"></div>
+    </div>
+
+    <div class="card">
+      <h3>Over Prediction & Leaderboard</h3>
+      <div class="row">
+        <input id="overNum" type="number" min="1" value="2" style="width:80px" />
+        <select id="bucket">
+          <option value="0-5">0-5</option>
+          <option value="6-10">6-10</option>
+          <option value="11+">11+</option>
+        </select>
+        <button id="predBtn">Predict Over</button>
+        <button id="lbBtn">Refresh Leaderboard</button>
+      </div>
+      <pre id="lb" class="muted"></pre>
+    </div>
+
+    <div class="card">
+      <h3>Fan Chat</h3>
+      <div class="row">
+        <input id="chatInput" placeholder="Say something..." style="flex:1" />
+        <button id="chatBtn">Send</button>
+      </div>
+      <div id="chatLog" class="feed"></div>
+    </div>
+
+    <div class="card">
+      <h3>Ask the Match</h3>
+      <div class="row">
+        <input id="askInput" placeholder="Who is the top scorer?" style="flex:1" />
+        <button id="askBtn">Ask</button>
+      </div>
+      <div id="askAnswer" class="muted"></div>
+    </div>
+  </div>
+
+  <script>
+    const API = 'http://localhost:4000';
+    let token = '';
+    let lastSeq = 0;
+    let runs = 0, wickets = 0, legalBalls = 0;
+
+    const feedEl = document.getElementById('feed');
+    const scoreEl = document.getElementById('score');
+    const statusEl = document.getElementById('status');
+
+    function renderScore() {
+      const overs = `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
+      const rr = legalBalls ? ((runs / legalBalls) * 6).toFixed(2) : '0.00';
+      scoreEl.textContent = `IND vs AUS — ${runs}/${wickets} (${overs} ov, RR ${rr})`;
+    }
+
+    function addBall(b) {
+      if (b.seq <= lastSeq) return;
+      lastSeq = b.seq;
+      runs += Number(b.runs || 0);
+      if (b.isWicket) wickets += 1;
+      if (b.isLegal !== false) legalBalls += 1;
+      renderScore();
+
+      const div = document.createElement('div');
+      div.className = 'ball';
+      div.textContent = `#${b.seq} [${b.over}] ${b.isWicket ? 'WICKET' : b.runs + ' runs'} — ${b.commentary}`;
+      feedEl.prepend(div);
+      statusEl.textContent = `WS: connected | lastSeq: ${lastSeq}`;
+    }
+
+    function connectWS() {
+      const ws = new WebSocket(`ws://localhost:4000/ws?matchId=demo&since=${lastSeq}`);
+      ws.onopen = () => { statusEl.textContent = `WS: connected | lastSeq: ${lastSeq}`; };
+      ws.onmessage = (ev) => {
+        const data = JSON.parse(ev.data);
+        if (data.type === 'ball') addBall(data);
+        if (data.type === 'chat') {
+          const p = document.createElement('div');
+          p.className = 'ball';
+          p.textContent = `${data.message.userName}: ${data.message.text}`;
+          document.getElementById('chatLog').prepend(p);
+        }
+      };
+      ws.onclose = () => {
+        statusEl.textContent = `WS: reconnecting... | lastSeq: ${lastSeq}`;
+        setTimeout(connectWS, 1500);
+      };
+    }
+
+    async function auth(path) {
+      const body = {
+        email: document.getElementById('email').value,
+        password: document.getElementById('password').value,
+        ...(path.endsWith('signup') ? { name: document.getElementById('name').value } : {})
+      };
+      const r = await fetch(`${API}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await r.json();
+      if (data.token) {
+        token = data.token;
+        document.getElementById('authState').textContent = `Logged in as ${data.user.name} (${data.user.role})`;
+      } else {
+        document.getElementById('authState').textContent = data.error || 'Auth failed';
+      }
+    }
+
+    document.getElementById('loginBtn').onclick = () => auth('/api/auth/login');
+    document.getElementById('signupBtn').onclick = () => auth('/api/auth/signup');
+
+    document.getElementById('predBtn').onclick = async () => {
+      const r = await fetch(`${API}/api/matches/demo/predictions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          innings: 1,
+          over: Number(document.getElementById('overNum').value),
+          bucket: document.getElementById('bucket').value
+        })
+      });
+      alert(JSON.stringify(await r.json()));
+    };
+
+    document.getElementById('lbBtn').onclick = async () => {
+      const r = await fetch(`${API}/api/matches/demo/leaderboard`);
+      document.getElementById('lb').textContent = JSON.stringify(await r.json(), null, 2);
+    };
+
+    document.getElementById('chatBtn').onclick = async () => {
+      const text = document.getElementById('chatInput').value;
+      const r = await fetch(`${API}/api/matches/demo/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ text })
+      });
+      const data = await r.json();
+      if (!r.ok) alert(`Chat blocked (${r.status}): ${data.error}`);
+      else document.getElementById('chatInput').value = '';
+    };
+
+    document.getElementById('askBtn').onclick = async () => {
+      const question = document.getElementById('askInput').value;
+      const r = await fetch(`${API}/api/matches/demo/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question })
+      });
+      const data = await r.json();
+      document.getElementById('askAnswer').textContent = data.answer || data.error;
+    };
+
+    connectWS();
+  </script>
+</body>
+</html>
